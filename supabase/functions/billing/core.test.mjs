@@ -32,3 +32,12 @@ test('email failure preserves payment',async()=>{
   const {io}=mock();io.notify=async()=>{throw Error()}
   assert.deepEqual(await settle(io,pay('300')),{recorded:true,emailed:false})
 })
+import {exactContact} from './core.mjs'
+test('contact fallback requires an unambiguous exact match',()=>{
+ const c={contact_name:'Sara Lee'}
+ assert.equal(exactContact({contacts:[c]},' SARA   lee '),c)
+ assert.equal(exactContact({contacts:[c,c]},'Sara Lee'),null)
+ assert.equal(exactContact({contacts:[c]},'Sara'),null)
+ assert.equal(exactContact({contacts:[c],page_context:{has_more_page:true}},'Sara Lee'),null)
+ assert.equal(exactContact({contacts:[{...c,status:'inactive'}]},'Sara Lee'),null)
+})

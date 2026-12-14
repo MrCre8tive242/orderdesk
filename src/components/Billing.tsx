@@ -1,5 +1,5 @@
 import { interpret } from '../lib/paymentCommand'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import type { OrderSummary } from '../lib/types'
@@ -9,9 +9,12 @@ type Preview = {
   balance:number; currency:string; payment:{amount:number}; mode:string
 }
 const field='w-full p-2 rounded-lg border bg-white min-h-[44px]'
-export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:boolean;order:Pick<OrderSummary,'id'|'order_no'|'customer_name'|'title'|'balance'|'status'>;practice?:(balance:number)=>void}) {
+export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:boolean;order:Pick<OrderSummary,'id'|'order_no'|'customer_name'|'title'|'balance'|'status'> & Partial<Pick<OrderSummary,'customer_id'|'price'>>;practice?:(balance:number)=>void}) {
   const qc=useQueryClient()
   const [link,setLink]=useState(draftsOnly)
+  const ref='OD-'+order.order_no
+  const [savedEmail,remember]=useState('')
+  const [source,from]=useState('')
   const [stamp,setStamp]=useState('')
   const [name,setName]=useState(order.customer_name??'')
   const [choices,setChoices]=useState<{number:string;name:string;date:string;balance:number}[]>([])
@@ -26,12 +29,43 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
   const [msg,say]=useState('')
   const [request,prepare]=useState('')
   const [command,dictate]=useState('')
+  useEffect(()=>{
+    if(!link || practice || !order.customer_id || savedEmail)return
+    let active=true
+    from('Checking saved email…')
+    async function lookup(){
+      try{
+        const local=await supabase.from('customers').select('email').eq('id',order.customer_id).maybeSingle()
+        let address=local.data?.email?.trim()
+        let origin='OrderDesk'
+        if(!address){
+          const remote=await supabase.functions.invoke('billing',{body:{action:'recipient',order:order.id}})
+          address=remote.data?.email?.trim()
+          origin='Zoho'
+        }
+        if(!active)return
+        if(address){
+          remember(address);setEmail(v=>v||address);from(origin)
+        }else from('No unique saved email found. Choose a recipient.')
+      }catch{if(active)from('Email lookup unavailable. Choose a recipient.')}
+    }
+    void lookup()
+    return ()=>{active=false}
+  },[link,order.customer_id,order.id,practice,savedEmail])
+  function changeTab(v:boolean){
+    if(v===link)return
+    reset();setLink(v);setMode('');setAmount(v?'full':'');setChoices([])
+    setName(order.customer_name??'');setReason(order.title)
+    num(practice?'DEMO-001':v?ref:'')
+    setEmail(practice?'sara@example.com':savedEmail)
+    dictate('')
+  }
   function apply(){
     const parsed=interpret(command,order.customer_name??'')
     reset();setAmount('');setMode('');setChoices([])
     if(!parsed || (draftsOnly && !parsed.link)){say('Use the exact order name and one amount in digits. Check the examples.');return}
     setName(order.customer_name??'');setLink(parsed.link);setAmount(parsed.amount)
-    if(!practice){num(draftsOnly?'OD-'+order.order_no:'');setEmail('')}
+    if(!practice){num(parsed.link?ref:'');setEmail(savedEmail);setReason(order.title)}
     say('Draft only. Verify the invoice and amount below.')
   }
   function reset(){ preview(null); say(''); prepare('') }
@@ -39,11 +73,11 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
     reset()
     const n=amount==='full'?Number(order.balance):Number(amount)
     if(order.status==='cancelled'){say('Order cancelled.');return}
-    if(!number.trim() || !(amount==='full'||/^\d{1,8}(\.\d{1,2})?$/.test(amount)) || !(n>0 && n<=order.balance)){
+    if(!(amount==='full'||/^\d{1,8}(\.\d{1,2})?$/.test(amount)) || !(n>0 && n<=order.balance)){
       say('Check invoice number and requested amount.'); return
     }
     if(!name.trim() || !reason.trim() || !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(email.trim())){say('Check recipient, email and description.');return}
-    prepare(JSON.stringify({name:name.trim(),email:email.trim(),description:reason.trim()+' ('+number.trim()+')',amount:n.toFixed(2)},null,2))
+    prepare(JSON.stringify({name:name.trim(),email:email.trim(),description:reason.trim()+' ('+(number.trim()||ref)+')',amount:n.toFixed(2)},null,2))
   }
   async function copy(text:string,label:string){
     try{await navigator.clipboard.writeText(text);say(label+' copied.')}
@@ -57,7 +91,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
       const db=supabase.from('bill_drafts')
       if(action==='save'){
         if(!request)return
-        const {error,data}=await db.insert({order_id:order.id,customer:name.trim(),recipient:email.trim(),description:reason.trim(),invoice_number:number.trim(),amount:JSON.parse(request).amount}).select('saved_at').single()
+        const {error,data}=await db.insert({order_id:order.id,customer:name.trim(),recipient:email.trim(),description:reason.trim(),invoice_number:number.trim()||ref,amount:JSON.parse(request).amount}).select('saved_at').single()
         if(error?.code==='23505'){say('A draft exists. Open it before replacing it.');return}
         if(error)throw error
         setStamp(data.saved_at)
@@ -118,20 +152,32 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
       <button className="w-full min-h-[44px] rounded-lg bg-indigo-600 text-white" onClick={apply}>Fill for review</button>
 
       {!draftsOnly && <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
-        {[false,true].map(v=><button key={String(v)} aria-pressed={v===link} className={'min-h-[48px] rounded-lg text-sm font-semibold '+(link===v?'bg-indigo-600 text-white':'text-slate-700')} onClick={()=>{reset();setLink(v);setMode('');setAmount('');setChoices([])}}>{v?'Request payment':'Record payment'}</button>)}
+        {[false,true].map(v=><button key={String(v)} aria-pressed={v===link} className={'min-h-[48px] rounded-lg text-sm font-semibold '+(link===v?'bg-indigo-600 text-white':'text-slate-700')} onClick={()=>changeTab(v)}>{v?'Request payment':'Record payment'}</button>)}
       </div>}
       <p className="text-sm text-slate-600">Order #{order.order_no} · BSD {Number(order.balance).toFixed(2)} outstanding</p>
       {link && !practice && <div className="flex gap-2"><button className={field} onClick={()=>draft('load')}>Open saved draft</button>{stamp && <button className={field} onClick={()=>draft('clear')}>Clear saved draft</button>}</div>}
-      <label className="block">Customer name<input className={field} value={name} onChange={e=>{reset();setName(e.target.value);setChoices([]);num('');setEmail('')}}/></label>
+      {link && <div className="rounded-lg bg-indigo-50 p-3 text-sm"><strong>{ref} · {order.customer_name}</strong>
+        <p>{order.title}</p><p>Order total BSD {Number(order.price??1000).toFixed(2)} · Due BSD {Number(order.balance).toFixed(2)}</p>
+        <p>Request defaults to the remaining balance. Edit the amount for a deposit.</p></div>}
+      {!link && <><label className="block">Customer name<input className={field} value={name} onChange={e=>{reset();setName(e.target.value);setChoices([]);num('');setEmail('')}}/></label>
       {!draftsOnly && <button className={field} onClick={()=>run('search')}>Find Zoho invoices</button>}
       {choices.map(c=><button key={c.number} className={field} onClick={()=>{reset();num(c.number);setName(c.name);setEmail(practice?'sara@example.com':'');setChoices([])}}>{c.name} · {c.number} · {c.date} · {c.balance}</button>)}
-      <label className="block">Invoice or order reference<input className={field} value={number} onChange={e=>{reset();num(e.target.value)}}/></label>
+      <label className="block">Zoho invoice number<input className={field} value={number} onChange={e=>{reset();num(e.target.value)}}/></label></>}
       <label className="block">Amount<input className={field} inputMode="decimal" value={amount==='full'?Number(order.balance).toFixed(2):amount} onChange={e=>{reset();setAmount(e.target.value)}}/></label>
       <button className={field} onClick={()=>{reset();setAmount('full')}}>Use full balance</button>
       {link ? <>
       <label className="block">Link recipient email (customer or your inbox)<input className={field} type="email" value={email} onChange={e=>{reset();setEmail(e.target.value)}}/></label>
-      <label className="block">Link description<input className={field} value={reason} onChange={e=>{reset();setReason(e.target.value)}}/></label>
-      <button className={field} onClick={handoff}>Prepare Charge Anywhere details</button>
+      <p className="text-sm text-slate-600">{email===savedEmail && email ? 'Saved email from '+source : !email?source:'Review the recipient before sending.'}</p>
+      {!practice && <div className="flex flex-wrap gap-3 text-sm text-indigo-700">
+        {savedEmail && <button onClick={()=>{reset();setEmail(savedEmail)}}>Use customer email</button>}
+        <button onClick={()=>{reset();setEmail('cre8tiveminds242@gmail.com')}}>Use my business inbox</button>
+      </div>}
+      <details><summary className="cursor-pointer py-2 font-medium">Edit customer, description or reference</summary>
+        <label>Customer<input className={field} value={name} onChange={e=>{reset();setName(e.target.value);setEmail('')}}/></label>
+        <label>Description<input className={field} value={reason} onChange={e=>{reset();setReason(e.target.value)}}/></label>
+        <label>Reference<input className={field} value={number} placeholder={ref} onChange={e=>{reset();num(e.target.value)}}/></label>
+      </details>
+      <button className={field} onClick={handoff}>Review payment request</button>
       {request && <div className="space-y-3 text-sm">
         <p>Review before sending. This draft does not change the balance.</p>
         <div className="divide-y rounded-lg border px-3">
@@ -140,10 +186,20 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
               <span className="min-w-0 break-words select-text"><span className="block capitalize text-slate-500">{k}</span>{v}</span><span className="text-indigo-700">Copy</span>
             </button>)}
         </div>
-        {!practice && <><button className={field} onClick={()=>draft('save')}>Save for another device</button>
-        <button className={field} onClick={()=>copy(request,'Desktop form')}>Copy for desktop Chrome helper</button>
-        <a className="block rounded-lg bg-indigo-600 p-3 text-center text-white" target="_blank" rel="noreferrer" href="https://www.chargeanywhere.com/transactionmanager/BillPresentmentLast.aspx">Open Charge Anywhere</a>
-        <p>On your phone, copy each field into the portal. Check for an existing bill before you submit.</p></>}
+        {!practice && <>
+        <button id="od-transfer" data-bill={request} className="w-full rounded-lg bg-indigo-600 p-3 text-white" onClick={e=>{
+          if(!e.currentTarget.dataset.accepted)say('Install the transfer helper in this browser first. No blank form was opened.')
+          else say('Transfer started. Review the details in Charge Anywhere.')
+        }}>Continue with saved details</button>
+        <p>Use the same browser for OrderDesk and Charge Anywhere. Sign in if prompted, then review the filled bill before submitting.</p>
+        <details><summary className="cursor-pointer py-2 text-indigo-700">Set up phone or desktop transfer</summary>
+          <p>Install Violentmonkey in Firefox on Android or desktop, or Tampermonkey in desktop Chrome. Then install the OrderDesk helper in the same browser and reopen this page.</p>
+          <a className="block py-2 text-indigo-700 underline" href="/orderdesk.user.js" target="_blank" rel="noreferrer">Install OrderDesk helper</a>
+        </details>
+        <button className={field} onClick={()=>draft('save')}>Save for another device</button>
+        <details><summary className="cursor-pointer py-2">Manual options</summary>
+        <button className={field} onClick={()=>copy(request,'Desktop form')}>Copy for original desktop helper</button>
+        <a className="block p-3 text-indigo-700 underline" target="_blank" rel="noreferrer" href="https://www.chargeanywhere.com/transactionmanager/BillPresentmentLast.aspx">Open blank portal form</a></details></>}
       </div>}
       </> : <>
       <label className="block">Funds already received via<select className={field} value={mode} onChange={e=>{reset();setMode(e.target.value)}}>

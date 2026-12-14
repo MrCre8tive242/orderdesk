@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0'
 import { issue,seal,scopes } from './auth.mjs'
-import { cents, plan, settle } from './core.mjs'
+import { exactContact, cents, plan, settle } from './core.mjs'
 
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, x-client-info, content-type'}
 const reply=(data:unknown)=>Response.json(data,{headers})
@@ -42,7 +42,7 @@ Deno.serve(async req=>{
     const ready=Boolean(Deno.env.get('ZOHO_CLIENT_ID')?.trim() && Deno.env.get('ZOHO_CLIENT_SECRET')?.trim())
     if(b.action==='status')return reply({ready,verified:!!shop.verified_at,enabled:shop.allow_record})
     if(!ready)return reply({error:'Save both Zoho credentials in Supabase first.'})
-    if(!['connect','preview','record','search'].includes(b.action))return reply({error:'Unknown action.'})
+    if(!['connect','preview','record','search','recipient'].includes(b.action))return reply({error:'Unknown action.'})
     if(b.action==='record'&&!shop.allow_record)return reply({error:'Payments disabled.'})
     const client={client_id:env('ZOHO_CLIENT_ID').trim(),client_secret:env('ZOHO_CLIENT_SECRET').trim()}
     const code=b.action==='connect' && typeof b.code==='string'?b.code.trim():''
@@ -62,6 +62,15 @@ Deno.serve(async req=>{
       return reply({ready:true,verified:true,enabled:shop.allow_record})
     }
     if(!shop.verified_at)return reply({error:'Verify Zoho in Settings first.'})
+    if(b.action==='recipient'){
+      const {data:order}=await db.from('order_summary').select('customer_name').eq('id',b.order).eq('user_id',user.id).single()
+      if(!order?.customer_name)return reply({email:null})
+      const contact=exactContact(await api('contacts?search_text='+encodeURIComponent(order.customer_name)),order.customer_name)
+      if(!contact)return reply({email:null})
+      const record=contact.email?contact:(await api('contacts/'+digits(contact.contact_id))).contact
+      const email=record.email||record.contact_persons?.find((p:{is_primary_contact:boolean})=>p.is_primary_contact)?.email
+      return reply({email:email||null})
+    }
     if(!['search','preview','record'].includes(b.action)||typeof b.number!=='string'||(b.action!=='search'&&!b.number.trim())||b.number.length>100) return reply({error:'Enter an invoice number.'})
     const {data:o}=await db.from('order_summary').select('*').eq('user_id',user.id).eq('id',b.order).single()
     if(!o) return reply({error:'Order unavailable.'})

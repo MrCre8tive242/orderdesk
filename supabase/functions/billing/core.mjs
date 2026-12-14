@@ -32,3 +32,11 @@ export async function settle(io,payment) {
     return {recorded:true, emailed:false}
   }
 }
+
+// Never select the first fuzzy contact or guess between duplicate names.
+export function exactContact(list,name){
+  const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toLowerCase()
+  if(!norm(name)||list.page_context?.has_more_page)return null
+  const matches=(list.contacts||[]).filter(c=>norm(c.contact_name)===norm(name)&&c.status!=='inactive')
+  return matches.length===1?matches[0]:null
+}
