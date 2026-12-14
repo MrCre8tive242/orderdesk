@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OrderDesk payment transfer
 // @namespace    Cre8tiveMindsOrderDesk
-// @version      1.1.0
+// @version      1.2.0
 // @description  Move one reviewed request to Bill Presentment. Never logs in or submits.
 // @match        https://orderdesk-e5wc-git-pilot-2223cb-cre8tiveminds242-1208s-projects.vercel.app/*
 // @match        https://www.chargeanywhere.com/transactionmanager/*
@@ -49,7 +49,7 @@ function current(){
 }
 if(window.top!==window.self)return
 if(location.origin===shop){
-  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.1.0'
+  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.2.0'
   if(document.documentElement){
     const deliver=()=>{
       const x=scan(),target=document.getElementById('od-status')
@@ -67,7 +67,7 @@ if(location.origin===shop){
       const id=crypto.randomUUID()
       GM_setValue(scanKey,{ref:target.dataset.ref,id,until:Date.now()+600000})
       target.dataset.scan=id
-      window.open(portal+billHistory,'_blank','noopener,noreferrer')
+      window.open(portal+billHistory+'#od-'+id,'_blank','noopener,noreferrer')
     },true)
   }
   document.addEventListener('click',e=>{
@@ -82,7 +82,7 @@ if(location.origin===shop){
     if(current()?.id!==id)return
     button.dataset.accepted='yes'
     setTimeout(()=>{if(current()?.id===id)GM_deleteValue(key)},600050)
-    window.open(portal+form,'_blank','noopener,noreferrer')
+    window.open(portal+form+'#od-'+id,'_blank','noopener,noreferrer')
   },true)
   return
 }
@@ -90,6 +90,26 @@ if(location.origin!==portal || !location.pathname.toLowerCase().startsWith('/tra
 const pending=current()
 const historyCheck=scan()
 if(!pending&&!historyCheck)return
+// A random handoff ID binds automatic actions to this tab. No customer data in URLs.
+const transfer=historyCheck||pending
+const marker='#od-'+transfer.id
+const route=location.pathname.toLowerCase()
+let linked=location.hash===marker
+try{
+  if(linked)sessionStorage.setItem('od-transfer-id',transfer.id)
+  else linked=sessionStorage.getItem('od-transfer-id')===transfer.id
+}catch{}
+function resume(destination){
+  if((historyCheck?scan():current())?.id===transfer.id)location.assign(portal+destination+marker)
+}
+function resumeDashboard(destination){
+  if(!linked||transfer.resumed||!/\/(?:home|default|dashboard|main|welcome|transactionmanager)\.aspx$/.test(route))return
+  if(document.querySelector('input[type=password],input[autocomplete=one-time-code]'))return
+  const page=document.body.innerText||''
+  if(!/log\s*out/i.test(page)||!/virtual terminal/i.test(page)||/confirm your identity|security code/i.test(page))return
+  GM_setValue(historyCheck?scanKey:key,{...transfer,resumed:true})
+  resume(destination)
+}
 const pane=document.createElement('aside')
 pane.style.cssText='position:fixed;left:8px;bottom:12px;max-width:min(390px,92vw);z-index:2147483646;color:#172554;background:white;padding:12px;border-radius:10px;box-shadow:0 3px 16px #0004;font:15px/1.4 system-ui;border:2px solid #4f46e5'
 const label=document.createElement('div')
@@ -107,15 +127,20 @@ if(historyCheck){
   const viewing=location.pathname.toLowerCase()===billHistory.toLowerCase()
   label.textContent='Check '+historyCheck.ref+'. '+(viewing?'Show the matching row, then scan this page.':'Complete login first.')
   if(viewing){
-    action('Scan visible bills',()=>{
+    function scanVisible(){
       if(scan()?.id!==historyCheck.id){pane.remove();return}
       const rows=[...document.querySelectorAll('tr')].filter(row=>row.getClientRects().length&&!row.querySelector('table'))
         .map(row=>[...row.cells].map(cell=>cell.innerText.trim()))
       const result=detect(rows,historyCheck.ref)
       GM_setValue(scanKey,{...historyCheck,result})
       label.textContent=historyCheck.ref+' · '+result.status+'. Return to OrderDesk. No payment recorded.'
-    })
-  }else action('Resume history',()=>location.assign(portal+billHistory))
+    }
+    action('Scan visible bills',scanVisible)
+    if(linked&&!historyCheck.result)setTimeout(scanVisible,750)
+  }else{
+    action('Resume history',()=>resume(billHistory))
+    resumeDashboard(billHistory)
+  }
   action('Close check',()=>{if(scan()?.id===historyCheck.id)GM_deleteValue(scanKey);pane.remove()})
   setTimeout(()=>pane.remove(),Math.max(0,historyCheck.until-Date.now()))
   return
@@ -127,7 +152,8 @@ function discard(){
 setTimeout(discard,Math.max(0,pending.until-Date.now()))
 if(location.pathname.toLowerCase()!==form.toLowerCase()){
   label.textContent='OrderDesk request waiting. Finish sign-in or verification first.'
-  action('Resume bill',()=>{if(current()?.id===pending.id)location.assign(portal+form)})
+  action('Resume bill',()=>resume(form))
+  resumeDashboard(form)
   action('Cancel transfer',discard)
   return
 }
@@ -154,7 +180,7 @@ function fillBill(data){
   return fields.every((el,i)=>el.value===data[keys[i]])?'Filled. Review all fields and press Submit yourself.':'Check all fields manually. A value changed.'
 }
 label.textContent='OrderDesk • BSD '+pending.data.amount+' • '+pending.data.name+'. Confirm the merchant account before filling.'
-action('Fill bill',()=>{
+function fillPending(){
   if(current()?.id!==pending.id){pane.remove();return}
   const result=fillBill(pending.data)
   label.textContent=result
@@ -162,7 +188,15 @@ action('Fill bill',()=>{
     GM_deleteValue(key)
     pane.querySelectorAll('button').forEach(b=>b.remove())
     action('Close',()=>pane.remove())
+    setTimeout(()=>pane.remove(),6000)
   }
-})
+}
+action('Fill bill',fillPending)
 action('Cancel transfer',discard)
+if(linked && !document.querySelector('input[type=password],input[autocomplete=one-time-code]')){
+  const visible=document.body.innerText||''
+  if(/send invoice to customer/i.test(visible)&&/merchant email/i.test(visible)&&!/created and sent successfully/i.test(visible)){
+    fillPending()
+  }
+}
 })()

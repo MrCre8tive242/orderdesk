@@ -23,9 +23,9 @@ export default function BillCheck({reference,balance,review}:{reference:string;b
       onClick={e=>{
         const available=Boolean(e.currentTarget.dataset.scan)
         setup(!available)
-        set(available?{status:'In Charge Anywhere, show the matching bill, tap Scan visible bills, then return here.'}:null)
+        set(available?{status:'Check the matching bill in Charge Anywhere. If needed, tap Scan visible bills. Return here to review.'}:null)
       }}>Check Charge Anywhere status · {reference}</button>
-    {missing&&<p>Update your existing helper to version 1.1.0 and reload. <a href="/helper.html" target="_blank" rel="noreferrer" className="underline">Open setup</a></p>}
+    {missing&&<p>Update your existing helper to version 1.2.0 and reload. <a href="/helper.html" target="_blank" rel="noreferrer" className="underline">Open setup</a></p>}
     {result&&<p role="status">{result.status} {result.bill&&' · Bill '+result.bill} {result.amount&&' · $'+result.amount.toFixed(2)}</p>}
     {result?.paid&&<p>Verify the actual transaction amount in the merchant portal. Check for partial payments, refunds and prior entries. Nothing has been posted.</p>}
     {valid&&<button className="min-h-[44px] text-indigo-700 font-semibold" onClick={()=>{

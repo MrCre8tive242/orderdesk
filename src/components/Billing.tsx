@@ -200,7 +200,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
           if(!e.currentTarget.dataset.accepted)say('Install the transfer helper in this browser first. No blank form was opened.')
           else say('Transfer started. Review the details in Charge Anywhere.')
         }}>Continue with saved details</button>
-        <p>Use the same browser for OrderDesk and Charge Anywhere. Sign in if prompted, then review the filled bill before submitting.</p>
+        <p>Use the same browser for OrderDesk and Charge Anywhere. Sign in if prompted. Version 1.2 fills recognized bills automatically. If needed, tap Resume bill or Fill bill. Review before submitting.</p>
         <details><summary className="cursor-pointer py-2 text-indigo-700">Set up phone or desktop transfer</summary>
           <p>Install Violentmonkey in Firefox on Android or desktop, or Tampermonkey in desktop Chrome. Then install the OrderDesk helper in the same browser and reopen this page.</p>
           <a className="block py-2 text-indigo-700 underline" href="/helper.html" target="_blank" rel="noreferrer">Install OrderDesk helper</a>

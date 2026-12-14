@@ -6,21 +6,21 @@
 <body><main><header><b>OD</b>OrderDesk</header>
 <h1>Payment helper setup</h1>
 <p>Use a regular Firefox tab on Android with Violentmonkey enabled.</p>
-<section id="done" hidden><strong>Helper active in this browser</strong><p>Open an order and choose Request payment. Review the amount and recipient before continuing to Charge Anywhere.</p><a class="primary" href="/orders">Open orders</a></section>
+<section id="done" hidden><strong>Helper active in this browser</strong><p>Open an order and choose Request payment. Review the amount and recipient. The helper fills recognized bills automatically. Review the merchant form before tapping Submit.</p><a class="primary" href="/orders">Open orders</a></section>
 <section id="setup">
 <div id="state">Checking for the helper…</div>
 <p>For an upgrade, edit the existing OrderDesk script instead of adding a second one. Copy the helper below and save it in Violentmonkey.</p>
 <button id="copy">Copy helper code</button>
 <div id="feedback" role="status"></div>
 <ol><li>Open the Firefox menu <b>⋮</b> and choose <b>Extensions → Violentmonkey</b>.</li>
-<li>Tap <b>+</b> to create a script. If the popup is empty, open the Violentmonkey dashboard and choose <b>New script</b>.</li>
-<li>Select all the starter text, paste the copied code in its place and tap <b>Save</b>.</li>
+<li>Open the dashboard and edit <b>OrderDesk payment transfer</b>. Only choose <b>+</b> if this is your first install.</li>
+<li>Select all the existing text, paste the copied code in its place and tap <b>Save</b>.</li>
 <li>Return to this tab and <a href="helper.html">reload this page</a>. Look for <b>Helper active</b>.</li></ol>
 <small>If OrderDesk payment transfer already appears in the dashboard, replace its contents instead of installing a second copy.</small>
 <details id="source"><summary>Review or manually copy the code</summary><textarea id="script" readonly spellcheck="false" aria-label="Helper source">// ==UserScript==
 // @name         OrderDesk payment transfer
 // @namespace    Cre8tiveMindsOrderDesk
-// @version      1.1.0
+// @version      1.2.0
 // @description  Move one reviewed request to Bill Presentment. Never logs in or submits.
 // @match        https://orderdesk-e5wc-git-pilot-2223cb-cre8tiveminds242-1208s-projects.vercel.app/*
 // @match        https://www.chargeanywhere.com/transactionmanager/*
@@ -68,7 +68,7 @@ function current(){
 }
 if(window.top!==window.self)return
 if(location.origin===shop){
-  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.1.0'
+  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.2.0'
   if(document.documentElement){
     const deliver=()=&gt;{
       const x=scan(),target=document.getElementById('od-status')
@@ -86,7 +86,7 @@ if(location.origin===shop){
       const id=crypto.randomUUID()
       GM_setValue(scanKey,{ref:target.dataset.ref,id,until:Date.now()+600000})
       target.dataset.scan=id
-      window.open(portal+billHistory,'_blank','noopener,noreferrer')
+      window.open(portal+billHistory+'#od-'+id,'_blank','noopener,noreferrer')
     },true)
   }
   document.addEventListener('click',e=&gt;{
@@ -101,7 +101,7 @@ if(location.origin===shop){
     if(current()?.id!==id)return
     button.dataset.accepted='yes'
     setTimeout(()=&gt;{if(current()?.id===id)GM_deleteValue(key)},600050)
-    window.open(portal+form,'_blank','noopener,noreferrer')
+    window.open(portal+form+'#od-'+id,'_blank','noopener,noreferrer')
   },true)
   return
 }
@@ -109,6 +109,26 @@ if(location.origin!==portal || !location.pathname.toLowerCase().startsWith('/tra
 const pending=current()
 const historyCheck=scan()
 if(!pending&amp;&amp;!historyCheck)return
+// A random handoff ID binds automatic actions to this tab. No customer data in URLs.
+const transfer=historyCheck||pending
+const marker='#od-'+transfer.id
+const route=location.pathname.toLowerCase()
+let linked=location.hash===marker
+try{
+  if(linked)sessionStorage.setItem('od-transfer-id',transfer.id)
+  else linked=sessionStorage.getItem('od-transfer-id')===transfer.id
+}catch{}
+function resume(destination){
+  if((historyCheck?scan():current())?.id===transfer.id)location.assign(portal+destination+marker)
+}
+function resumeDashboard(destination){
+  if(!linked||transfer.resumed||!/\/(?:home|default|dashboard|main|welcome|transactionmanager)\.aspx$/.test(route))return
+  if(document.querySelector('input[type=password],input[autocomplete=one-time-code]'))return
+  const page=document.body.innerText||''
+  if(!/log\s*out/i.test(page)||!/virtual terminal/i.test(page)||/confirm your identity|security code/i.test(page))return
+  GM_setValue(historyCheck?scanKey:key,{...transfer,resumed:true})
+  resume(destination)
+}
 const pane=document.createElement('aside')
 pane.style.cssText='position:fixed;left:8px;bottom:12px;max-width:min(390px,92vw);z-index:2147483646;color:#172554;background:white;padding:12px;border-radius:10px;box-shadow:0 3px 16px #0004;font:15px/1.4 system-ui;border:2px solid #4f46e5'
 const label=document.createElement('div')
@@ -126,15 +146,20 @@ if(historyCheck){
   const viewing=location.pathname.toLowerCase()===billHistory.toLowerCase()
   label.textContent='Check '+historyCheck.ref+'. '+(viewing?'Show the matching row, then scan this page.':'Complete login first.')
   if(viewing){
-    action('Scan visible bills',()=&gt;{
+    function scanVisible(){
       if(scan()?.id!==historyCheck.id){pane.remove();return}
       const rows=[...document.querySelectorAll('tr')].filter(row=&gt;row.getClientRects().length&amp;&amp;!row.querySelector('table'))
         .map(row=&gt;[...row.cells].map(cell=&gt;cell.innerText.trim()))
       const result=detect(rows,historyCheck.ref)
       GM_setValue(scanKey,{...historyCheck,result})
       label.textContent=historyCheck.ref+' · '+result.status+'. Return to OrderDesk. No payment recorded.'
-    })
-  }else action('Resume history',()=&gt;location.assign(portal+billHistory))
+    }
+    action('Scan visible bills',scanVisible)
+    if(linked&amp;&amp;!historyCheck.result)setTimeout(scanVisible,750)
+  }else{
+    action('Resume history',()=&gt;resume(billHistory))
+    resumeDashboard(billHistory)
+  }
   action('Close check',()=&gt;{if(scan()?.id===historyCheck.id)GM_deleteValue(scanKey);pane.remove()})
   setTimeout(()=&gt;pane.remove(),Math.max(0,historyCheck.until-Date.now()))
   return
@@ -146,7 +171,8 @@ function discard(){
 setTimeout(discard,Math.max(0,pending.until-Date.now()))
 if(location.pathname.toLowerCase()!==form.toLowerCase()){
   label.textContent='OrderDesk request waiting. Finish sign-in or verification first.'
-  action('Resume bill',()=&gt;{if(current()?.id===pending.id)location.assign(portal+form)})
+  action('Resume bill',()=&gt;resume(form))
+  resumeDashboard(form)
   action('Cancel transfer',discard)
   return
 }
@@ -173,7 +199,7 @@ function fillBill(data){
   return fields.every((el,i)=&gt;el.value===data[keys[i]])?'Filled. Review all fields and press Submit yourself.':'Check all fields manually. A value changed.'
 }
 label.textContent='OrderDesk • BSD '+pending.data.amount+' • '+pending.data.name+'. Confirm the merchant account before filling.'
-action('Fill bill',()=&gt;{
+function fillPending(){
   if(current()?.id!==pending.id){pane.remove();return}
   const result=fillBill(pending.data)
   label.textContent=result
@@ -181,18 +207,26 @@ action('Fill bill',()=&gt;{
     GM_deleteValue(key)
     pane.querySelectorAll('button').forEach(b=&gt;b.remove())
     action('Close',()=&gt;pane.remove())
+    setTimeout(()=&gt;pane.remove(),6000)
   }
-})
+}
+action('Fill bill',fillPending)
 action('Cancel transfer',discard)
+if(linked &amp;&amp; !document.querySelector('input[type=password],input[autocomplete=one-time-code]')){
+  const visible=document.body.innerText||''
+  if(/send invoice to customer/i.test(visible)&amp;&amp;/merchant email/i.test(visible)&amp;&amp;!/created and sent successfully/i.test(visible)){
+    fillPending()
+  }
+}
 })()
 </textarea></details>
 </section>
-<small>Version 1.1.0 · This helper checks visible payment statuses when requested and transfers a name, email, description and amount. It does not enter passwords or submit bills. The request expires after ten minutes.</small>
+<small>Version 1.2.0 · This helper checks visible payment statuses when requested and transfers a name, email, description and amount. It does not enter passwords or submit bills. The request expires after ten minutes.</small>
 </main>
 <script>
 const el=id=>document.getElementById(id)
 function check(){
- const active=document.documentElement.dataset.orderdeskTransfer==='1.1.0'
+ const active=document.documentElement.dataset.orderdeskTransfer==='1.2.0'
  el('done').hidden=!active
  el('setup').hidden=active
  el('state').textContent='Helper not detected yet'
