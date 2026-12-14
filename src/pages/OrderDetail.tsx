@@ -40,6 +40,9 @@ export default function OrderDetail() {
   const { id } = useParams()
   const qc = useQueryClient()
   const { data: o, isLoading } = useOrder(id === 'new' ? undefined : id)
+  const sharedDrafts = location.hostname.startsWith('orderdesk-e5wc-') &&
+    location.hostname.endsWith('-cre8tiveminds242-1208s-projects.vercel.app') &&
+    import.meta.env.VITE_SUPABASE_URL?.replace(/\/$/,'') === 'https://rgeijdhbwpmwlchdgslc.supabase.co'
   const [editing, setEditing] = useState(false)
   const [copied, setCopied] = useState(false)
 
@@ -109,7 +112,8 @@ export default function OrderDetail() {
         {o.details && <p className="whitespace-pre-wrap">{o.details}</p>}
       </div>
 
-      {import.meta.env.VITE_BILLING_PREVIEW === 'true' && <Billing key={o.id} order={o} />}
+      {(sharedDrafts || import.meta.env.VITE_BILLING_PREVIEW === 'true') &&
+        <Billing key={o.id} order={o} draftsOnly={import.meta.env.VITE_BILLING_PREVIEW !== 'true'} />}
       <div className={card}>
         <h2 className="font-semibold">OrderDesk payments (local only)</h2>
         <p className="text-sm">

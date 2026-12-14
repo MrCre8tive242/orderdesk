@@ -13,5 +13,5 @@ alter table public.bill_drafts enable row level security;
 revoke all on public.bill_drafts from public,anon,authenticated;
 grant select,insert,delete on public.bill_drafts to authenticated;
 create policy own_bill_draft on public.bill_drafts for all to authenticated
-using (user_id=auth.uid() and exists (select 1 from public.orders o where o.id=order_id and o.user_id=auth.uid()))
-with check (user_id=auth.uid() and exists (select 1 from public.order_summary o where o.id=order_id and o.user_id=auth.uid() and o.status<>'cancelled' and o.balance>=amount));
+using (user_id=(select auth.uid()) and exists (select 1 from public.orders o where o.id=bill_drafts.order_id and o.user_id=(select auth.uid())))
+with check (user_id=(select auth.uid()) and exists (select 1 from public.order_summary o where o.id=bill_drafts.order_id and o.user_id=(select auth.uid()) and o.status<>'cancelled' and o.balance>=bill_drafts.amount));
