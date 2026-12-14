@@ -113,7 +113,7 @@ export default function OrderDetail() {
       </div>
 
       {(sharedDrafts || import.meta.env.VITE_BILLING_PREVIEW === 'true') &&
-        <Billing key={o.id} order={o} draftsOnly={import.meta.env.VITE_BILLING_PREVIEW !== 'true'} />}
+        <Billing key={o.id} order={o} />}
       <div className={card}>
         <h2 className="font-semibold">OrderDesk payments (local only)</h2>
         <p className="text-sm">

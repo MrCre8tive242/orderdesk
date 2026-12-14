@@ -1,3 +1,4 @@
+import ZohoSetup from '../components/ZohoSetup'
 import { supabase } from '../lib/supabase'
 import { STATUSES, statusLabel } from '../lib/types'
 import StatusBadge from '../components/StatusBadge'
@@ -19,6 +20,9 @@ export default function Settings() {
   return (
     <div className="space-y-4 max-w-md">
       <h1 className="text-xl font-bold">Settings</h1>
+      {location.hostname.startsWith('orderdesk-e5wc-') &&
+       location.hostname.endsWith('-cre8tiveminds242-1208s-projects.vercel.app') &&
+       import.meta.env.VITE_SUPABASE_URL?.replace(/\/$/,'')==='https://rgeijdhbwpmwlchdgslc.supabase.co' && <ZohoSetup/>}
       <section className="bg-white rounded-xl shadow p-4 space-y-2">
         <h2 className="font-semibold">Statuses</h2>
         <div className="flex gap-2 flex-wrap">{STATUSES.map((s) => <StatusBadge key={s} status={s} />)}</div>

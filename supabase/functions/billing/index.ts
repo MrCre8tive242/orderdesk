@@ -1,4 +1,5 @@
-import { createClient } from 'npm:@supabase/supabase-js@2'
+import { createClient } from 'npm:@supabase/supabase-js@2.118.0'
+import { issue,seal,scopes } from './auth.mjs'
 import { cents, plan, settle } from './core.mjs'
 
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, x-client-info, content-type'}
@@ -12,16 +13,8 @@ function digits(value:unknown) {
   if(!/^\d+$/.test(String(value)) || (typeof value==='number' && !Number.isSafeInteger(value))) throw Error('Invalid ID')
   return String(value)
 }
-async function zoho() {
-  const dc=env('ZOHO_DC')
-  if(!['com','eu','in','com.au','ca','jp'].includes(dc)) throw Error('Unsupported region')
-  const token=await fetch('https://accounts.zoho.'+dc+'/oauth/v2/token',{
-    method:'POST',signal:AbortSignal.timeout(10000),redirect:'error',
-    body:new URLSearchParams({client_id:env('ZOHO_CLIENT_ID'),client_secret:env('ZOHO_CLIENT_SECRET'),
-      refresh_token:env('ZOHO_REFRESH_TOKEN'),grant_type:'refresh_token'})
-  }).then(r=>r.json())
-  if(!token.access_token) throw Error('OAuth failed')
-  const org=digits(env('ZOHO_ORG_ID'))
+function zoho(token:{access_token:string},org:string) {
+  const dc='com'
   return async(path:string,body?:unknown)=>{
     const url=new URL('https://www.zohoapis.'+dc+'/invoice/v3/'+path)
     url.searchParams.set('organization_id',org)
@@ -42,16 +35,41 @@ Deno.serve(async req=>{
     const jwt=req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1]
     if(!jwt) return reply({error:'Sign in first.'})
     const {data:{user}}=await db.auth.getUser(jwt)
-    if(!user || user.id!==env('BILLING_OWNER_ID')) return reply({error:'Shop owner only.'})
+    if(!user || user.is_anonymous) return reply({error:'Sign in first.'})
+    const {data:shop}=await db.from('orderdesk_zoho').select('*').eq('owner_id',user.id).single()
+    if(!shop) return reply({error:'Shop owner only.'})
     const b=await req.json()
+    const ready=Boolean(Deno.env.get('ZOHO_CLIENT_ID')?.trim() && Deno.env.get('ZOHO_CLIENT_SECRET')?.trim())
+    if(b.action==='status')return reply({ready,verified:!!shop.verified_at,enabled:shop.allow_record})
+    if(!ready)return reply({error:'Save both Zoho credentials in Supabase first.'})
+    if(!['connect','preview','record','search'].includes(b.action))return reply({error:'Unknown action.'})
+    if(b.action==='record'&&!shop.allow_record)return reply({error:'Payments disabled.'})
+    const client={client_id:env('ZOHO_CLIENT_ID').trim(),client_secret:env('ZOHO_CLIENT_SECRET').trim()}
+    const code=b.action==='connect' && typeof b.code==='string'?b.code.trim():''
+    if(code && (code.length>512 || !/^[a-zA-Z0-9._-]+$/.test(code)))return reply({error:'Check the temporary code.'})
+    message='Unable to authorize Zoho. Verify the credentials or use a fresh Self Client code.'
+    const token=await issue(client,shop,code)
+    if(!token)return reply({error:message,scopes})
+    const api=zoho(token,digits(shop.org_id))
+    if(b.action==='connect'){
+      message='Zoho did not verify the Invoice organization. Check access and permissions.'
+      const test=await api('invoices?per_page=1')
+      if(!Array.isArray(test.invoices))throw Error()
+      const changes:Record<string,string>={verified_at:new Date().toISOString()}
+      if(code)changes.encrypted_refresh=await seal(client,shop.org_id,token.refresh_token)
+      const {error}=await db.from('orderdesk_zoho').update(changes).eq('owner_id',user.id).select('verified_at').single()
+      if(error)throw error
+      return reply({ready:true,verified:true,enabled:shop.allow_record})
+    }
+    if(!shop.verified_at)return reply({error:'Verify Zoho in Settings first.'})
     if(!['search','preview','record'].includes(b.action)||typeof b.number!=='string'||(b.action!=='search'&&!b.number.trim())||b.number.length>100) return reply({error:'Enter an invoice number.'})
     const {data:o}=await db.from('order_summary').select('*').eq('user_id',user.id).eq('id',b.order).single()
     if(!o) return reply({error:'Order unavailable.'})
-    const api=await zoho()
+
     if(b.action==='search'){
       if(typeof b.name!=='string'||b.name.trim().length<2||b.name.length>100) return reply({error:'Enter a customer name.'})
       const list=await api('invoices?customer_name='+encodeURIComponent(b.name.trim()))
-      return reply({choices:list.invoices.filter((v:{balance:number,currency_code:string})=>v.balance>0 && v.currency_code===env('BILLING_CURRENCY'))
+      return reply({choices:list.invoices.filter((v:{balance:number,currency_code:string})=>v.balance>0 && v.currency_code===shop.currency)
         .map((v:{invoice_number:string,customer_name:string,balance:number,date:string})=>({number:v.invoice_number,name:v.customer_name,balance:v.balance,date:v.date}))})
     }
     message='Unable to verify the exact Zoho invoice. Check number and connection.'
@@ -67,16 +85,16 @@ Deno.serve(async req=>{
       return reply({error:'Existing link or unresolved transaction. Review billing history first.'})
     const contact=(await api('contacts/'+digits(i.customer_id))).contact
     const email=contact.email || contact.contact_persons?.find((p:{is_primary_contact:boolean})=>p.is_primary_contact)?.email
-    const copy=env('BILLING_COPY_EMAIL')
+    const copy=shop.copy_email
     if(![email,copy].every(s=>typeof s==='string' && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s)))
       return reply({error:'Check Zoho customer email and business copy address.'})
     message='Check amount, method, currency, status and matching balances. No payment submitted.'
-    const payment=plan(o,i,b.amount,b.mode,env('BILLING_CURRENCY'))
+    const payment=plan(o,i,b.amount,b.mode,shop.currency)
     const preview={order:o.id,customer:o.customer_name,invoiceId,name:i.customer_name,number:i.invoice_number,
       email,copy,total:i.total,balance:i.balance,currency:i.currency_code,payment,mode:b.mode,modified:i.last_modified_time}
     // Compare a fresh server-side snapshot with the one reviewed in the UI.
-    if(b.action==='preview') return reply({preview})
-    if(env('BILLING_WRITE_ENABLED')!=='true') return reply({error:'Preview only. Payments disabled.'})
+    if(b.action==='preview') return reply({preview,enabled:shop.allow_record})
+    if(!shop.allow_record) return reply({error:'Preview only. Payments disabled.'})
     if(JSON.stringify(b.preview)!==JSON.stringify(preview)) return reply({error:'Details changed. Preview again.'})
     const id=crypto.randomUUID()
     const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Nassau'}).format(new Date())

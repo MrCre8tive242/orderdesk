@@ -21,6 +21,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
   const [amount,setAmount]=useState('')
   const [mode,setMode]=useState('')
   const [p,preview]=useState<Preview|null>(null)
+  const [enabled,setEnabled]=useState(false)
   const [busy,setBusy]=useState(false)
   const [msg,say]=useState('')
   const [request,prepare]=useState('')
@@ -98,7 +99,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
       if(error || !data) throw Error()
       if(data.error) say(data.error)
       else if(data.choices){setChoices(data.choices);if(!data.choices.length)say('No open matches. Check spelling or enter invoice number.')}
-      else if(data.preview) preview(data.preview)
+      else if(data.preview){setEnabled(data.enabled===true);preview(data.preview)}
       else if(data.recorded) say(data.emailed?'Payment recorded. Zoho accepted the email request.':'Payment recorded. Check email status in Zoho. Do not record again.')
       else throw Error()
     }catch{say(action==='record'?'Check Zoho before retrying. Payment status unknown.':'Preview unavailable. Check billing setup.')}
@@ -115,7 +116,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
           <button key={example} className="rounded-lg bg-indigo-50 px-3 py-2 text-left text-sm text-indigo-800" onClick={()=>{reset();dictate(example)}}>{example}</button>)}
       </div>
       <button className="w-full min-h-[44px] rounded-lg bg-indigo-600 text-white" onClick={apply}>Fill for review</button>
-      <p role="status" className="text-sm text-indigo-800">{msg}</p>
+
       {!draftsOnly && <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
         {[false,true].map(v=><button key={String(v)} aria-pressed={v===link} className={'min-h-[48px] rounded-lg text-sm font-semibold '+(link===v?'bg-indigo-600 text-white':'text-slate-700')} onClick={()=>{reset();setLink(v);setMode('');setAmount('');setChoices([])}}>{v?'Request payment':'Record payment'}</button>)}
       </div>}
@@ -154,7 +155,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
         <p>Verify OrderDesk customer {p.customer} matches Zoho customer {p.name} on {p.number}.</p>
         <p>{p.currency} {Number(p.balance).toFixed(2)} less {p.payment.amount.toFixed(2)} leaves {(p.balance-p.payment.amount).toFixed(2)}.</p>
         <p>Updated invoice to {p.email}, CC {p.copy}</p>
-        <button className="rounded-lg p-3 bg-indigo-600 text-white" onClick={()=>run('record')}>{practice?'Confirm practice payment':'Confirm receipt and email invoice'}</button>
+        {!practice && !enabled ? <p>Preview only. No payment or email will be sent.</p> : <button className="rounded-lg p-3 bg-indigo-600 text-white" onClick={()=>run('record')}>{practice?'Confirm practice payment':'Confirm receipt and email invoice'}</button>}
       </div>}
       </>}
     </fieldset>
