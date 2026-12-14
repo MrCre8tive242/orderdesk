@@ -14,7 +14,7 @@ function session(){
   function element(){return {style:{},append:b=>buttons.push(b),remove(){},querySelectorAll:()=>[]}}
   const win={open:url=>{opened=url}}
   const document={body:element(),addEventListener:(event,cb)=>{click=cb},createElement:element,querySelectorAll:()=>inputs}
-  vm.runInNewContext(code,{document,window:win,location:{origin,pathname,assign:url=>{opened=url}},GM_getValue:()=>pending,GM_setValue:(_,v)=>{pending=v},GM_deleteValue:()=>{pending=null},setTimeout(){},Event,crypto})
+  vm.runInNewContext(code,{document,window:win,location:{origin,pathname,assign:url=>{opened=url}},GM_getValue:k=>k==='pending-bill-v1'?pending:null,GM_setValue:(_,v)=>{pending=v},GM_deleteValue:()=>{pending=null},setTimeout(){},Event,crypto})
   return title=>buttons.find(b=>b.textContent===title)?.onclick({isTrusted:true})
  }
  page(shop,'/orders/1')
@@ -44,4 +44,13 @@ test('never overwrites another bill or guesses duplicate fields',()=>{
   if(duplicate)f.push(fields()[0]);else f[3].value='123'
   s.page(portal,form,f)('Fill bill');assert.equal(f[0].value,'')
  }
+})
+test('bill scan rejects similar references, multiple matches and ambiguous amounts',()=>{
+ const parse=vm.runInNewContext('('+code.slice(code.indexOf('function detect'),code.indexOf('function scan()'))+')')
+ const row=['Shirts (OD-1032)','261213212835','$76.00','Paid - Online']
+ assert.equal(parse([row],'OD-1032').amount,76)
+ assert.equal(parse([row],'OD-103').paid,undefined)
+ assert.equal(parse([row,row],'OD-1032').paid,undefined)
+ assert.equal(parse([[...row,'$38.00']],'OD-1032').amount,null)
+ for(const status of ['Viewed','Sent','Cancelled','Partially paid'])assert.equal(parse([[...row.slice(0,3),status]],'OD-1032').paid,false)
 })

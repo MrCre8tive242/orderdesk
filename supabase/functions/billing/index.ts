@@ -99,7 +99,13 @@ Deno.serve(async req=>{
       return reply({error:'Check Zoho customer email and business copy address.'})
     message='Check amount, method, currency, status and matching balances. No payment submitted.'
     const payment=plan(o,i,b.amount,b.mode,shop.currency)
-    const preview={order:o.id,customer:o.customer_name,invoiceId,name:i.customer_name,number:i.invoice_number,
+    const merchantBill=b.merchantBill||null
+    if(merchantBill){
+      if(b.mode!=='charge_anywhere'||typeof merchantBill!=='string'||!/^\d{8,22}$/.test(merchantBill))return reply({error:'Check Charge Anywhere bill number.'})
+      const previous=await db.from('billing_events').select('id').eq('merchant_bill',merchantBill).maybeSingle()
+      if(previous.error||previous.data)return reply({error:'This bill is already recorded or pending verification. Check Zoho before proceeding.'})
+    }
+    const preview={merchantBill,order:o.id,customer:o.customer_name,invoiceId,name:i.customer_name,number:i.invoice_number,
       email,copy,total:i.total,balance:i.balance,currency:i.currency_code,payment,mode:b.mode,modified:i.last_modified_time}
     // Compare a fresh server-side snapshot with the one reviewed in the UI.
     if(b.action==='preview') return reply({preview,enabled:shop.allow_record})
@@ -115,7 +121,7 @@ Deno.serve(async req=>{
     return reply(await settle({
       before:cents(i.balance),
       reserve:async()=>{
-        const {error}=await db.from('billing_events').insert({id,order_id:o.id,invoice_id:invoiceId,invoice_number:i.invoice_number,
+        const {error}=await db.from('billing_events').insert({id,merchant_bill:merchantBill,order_id:o.id,invoice_id:invoiceId,invoice_number:i.invoice_number,
           before_cents:cents(i.balance),amount_cents:cents(payment.amount),payment_date:date,method:b.mode})
         if(error) throw error
         message='Payment status uncertain. Check Zoho and billing event '+id+' before any further payment.'

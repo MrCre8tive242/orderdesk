@@ -1,3 +1,4 @@
+import BillCheck from './BillCheck'
 import { interpret } from '../lib/paymentCommand'
 import { useState, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -11,6 +12,7 @@ type Preview = {
 const field='w-full p-2 rounded-lg border bg-white min-h-[44px]'
 export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:boolean;order:Pick<OrderSummary,'id'|'order_no'|'customer_name'|'title'|'balance'|'status'> & Partial<Pick<OrderSummary,'customer_id'|'price'>>;practice?:(balance:number)=>void}) {
   const qc=useQueryClient()
+  const [merchantBill,attach]=useState('')
   const [link,setLink]=useState(draftsOnly)
   const ref='OD-'+order.order_no
   const [savedEmail,remember]=useState('')
@@ -54,6 +56,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
   },[link,order.customer_id,order.id,practice,savedEmail])
   function changeTab(v:boolean){
     if(v===link)return
+    attach('')
     reset();setLink(v);setMode('');setAmount(v?'full':'');setChoices([])
     setName(order.customer_name??'');setReason(order.title)
     num(practice?'DEMO-001':v?ref:'')
@@ -61,6 +64,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
     dictate('')
   }
   function apply(){
+    attach('')
     const parsed=interpret(command,order.customer_name??'')
     reset();setAmount('');setMode('');setChoices([])
     if(!parsed || (draftsOnly && !parsed.link)){say('Use the exact order name and one amount in digits. Check the examples.');return}
@@ -129,7 +133,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
     if(action==='record' && (!p || !confirm('Confirm funds already received for '+p.name+' on '+p.number+'? Record '+p.currency+' '+p.payment.amount.toFixed(2)+' and email the updated invoice to '+p.email+' with a copy to '+p.copy+'?'))) return
     setBusy(true); reset()
     try{
-      const {data,error}=await supabase.functions.invoke('billing',{body:{action,name,number,amount,mode,order:order.id,preview:p}})
+      const {data,error}=await supabase.functions.invoke('billing',{body:{action,name,number,amount,mode,order:order.id,preview:p,merchantBill:mode==='charge_anywhere'?merchantBill:''}})
       if(error || !data) throw Error()
       if(data.error) say(data.error)
       else if(data.choices){setChoices(data.choices);if(!data.choices.length)say('No open matches. Check spelling or enter invoice number.')}
@@ -155,6 +159,11 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
         {[false,true].map(v=><button key={String(v)} aria-pressed={v===link} className={'min-h-[48px] rounded-lg text-sm font-semibold '+(link===v?'bg-indigo-600 text-white':'text-slate-700')} onClick={()=>changeTab(v)}>{v?'Request payment':'Record payment'}</button>)}
       </div>}
       <p className="text-sm text-slate-600">Order #{order.order_no} · BSD {Number(order.balance).toFixed(2)} outstanding</p>
+      {!practice && <BillCheck reference={ref} balance={order.balance} review={(value,bill)=>{
+        reset();setLink(false);setMode('charge_anywhere');setAmount(value);attach(bill);num('');setName(order.customer_name??'');setChoices([])
+        say('Choose the matching Zoho invoice and preview before confirming.')
+      }}/>}
+      {merchantBill&&<p>Charge Anywhere bill {merchantBill} · <button className="underline" onClick={()=>{attach('');reset()}}>Remove match</button></p>}
       {link && !practice && <div className="flex gap-2"><button className={field} onClick={()=>draft('load')}>Open saved draft</button>{stamp && <button className={field} onClick={()=>draft('clear')}>Clear saved draft</button>}</div>}
       {link && <div className="rounded-lg bg-indigo-50 p-3 text-sm"><strong>{ref} · {order.customer_name}</strong>
         <p>{order.title}</p><p>Order total BSD {Number(order.price??1000).toFixed(2)} · Due BSD {Number(order.balance).toFixed(2)}</p>
@@ -163,8 +172,8 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
       {!draftsOnly && <button className={field} onClick={()=>run('search')}>Find Zoho invoices</button>}
       {choices.map(c=><button key={c.number} className={field} onClick={()=>{reset();num(c.number);setName(c.name);setEmail(practice?'sara@example.com':'');setChoices([])}}>{c.name} · {c.number} · {c.date} · {c.balance}</button>)}
       <label className="block">Zoho invoice number<input className={field} value={number} onChange={e=>{reset();num(e.target.value)}}/></label></>}
-      <label className="block">Amount<input className={field} inputMode="decimal" value={amount==='full'?Number(order.balance).toFixed(2):amount} onChange={e=>{reset();setAmount(e.target.value)}}/></label>
-      <button className={field} onClick={()=>{reset();setAmount('full')}}>Use full balance</button>
+      <label className="block">Amount<input className={field} inputMode="decimal" value={amount==='full'?Number(order.balance).toFixed(2):amount} onChange={e=>{reset();attach('');setAmount(e.target.value)}}/></label>
+      <button className={field} onClick={()=>{reset();attach('');setAmount('full')}}>Use full balance</button>
       {link ? <>
       <label className="block">Link recipient email (customer or your inbox)<input className={field} type="email" value={email} onChange={e=>{reset();setEmail(e.target.value)}}/></label>
       <p className="text-sm text-slate-600">{email===savedEmail && email ? 'Saved email from '+source : !email?source:'Review the recipient before sending.'}</p>
@@ -202,7 +211,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
         <a className="block p-3 text-indigo-700 underline" target="_blank" rel="noreferrer" href="https://www.chargeanywhere.com/transactionmanager/BillPresentmentLast.aspx">Open blank portal form</a></details></>}
       </div>}
       </> : <>
-      <label className="block">Funds already received via<select className={field} value={mode} onChange={e=>{reset();setMode(e.target.value)}}>
+      <label className="block">Funds already received via<select className={field} value={mode} onChange={e=>{reset();setMode(e.target.value);attach('')}}>
         <option value="">Select method</option><option value="cash">Cash</option><option value="wire">Bank transfer</option>
         <option value="charge_anywhere">Charge Anywhere card</option><option value="check">Cheque</option><option value="other">Other</option>
       </select></label>

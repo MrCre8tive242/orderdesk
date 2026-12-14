@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src blob:">
+<title>Local voice transcription</title>
+<script type="module">
+addEventListener('message',async e=>{
+  if(e.source!==parent || !(e.data instanceof Float32Array) || e.data.length>1920000)return
+  try{
+    const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.min.js')
+    env.allowLocalModels=false
+    env.useBrowserCache=false
+    env.backends.onnx.wasm.numThreads=1
+    env.backends.onnx.wasm.proxy=false
+    const speech=await pipeline('automatic-speech-recognition','onnx-community/whisper-tiny.en',{device:'wasm',dtype:'q8'})
+    const result=await speech(e.data,{chunk_length_s:25,stride_length_s:4})
+    parent.postMessage({words:result.text},e.origin)
+  }catch{parent.postMessage({words:''},e.origin)}
+},{once:true})
+</script></html>

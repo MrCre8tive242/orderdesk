@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      workbox: { navigateFallbackDenylist: [/^\/helper\.html/, /^\/orderdesk\.user\.js/] },
+      workbox: { navigateFallbackDenylist: [/^\/voice\.html/, /^\/helper\.html/, /^\/orderdesk\.user\.js/] },
       includeAssets: ['icons/*.png'],
       manifest: {
         name: 'OrderDesk',

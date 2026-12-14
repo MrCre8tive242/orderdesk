@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OrderDesk payment transfer
 // @namespace    Cre8tiveMindsOrderDesk
-// @version      1.0.1
+// @version      1.1.0
 // @description  Move one reviewed request to Bill Presentment. Never logs in or submits.
 // @match        https://orderdesk-e5wc-git-pilot-2223cb-cre8tiveminds242-1208s-projects.vercel.app/*
 // @match        https://www.chargeanywhere.com/transactionmanager/*
@@ -19,6 +19,27 @@
 const shop='https://orderdesk-e5wc-git-pilot-2223cb-cre8tiveminds242-1208s-projects.vercel.app'
 const portal='https://www.chargeanywhere.com'
 const form='/transactionmanager/BillPresentmentLast.aspx'
+const scanKey='od-review-v1'
+const billHistory='/transactionmanager/BillPresentmentView.aspx'
+function detect(rows,ref){
+  const matches=[]
+  for(const cells of rows){
+    if(!cells.some(x=>new RegExp('(?:^|[^A-Z0-9-])'+ref+'(?:$|[^A-Z0-9-])','i').test(x)))continue
+    const statuses=cells.filter(x=>/^(paid\s*[-–]\s*online|sent|viewed|cancelled|canceled|partial(?:ly paid)?)$/i.test(x))
+    if(statuses.length!==1)continue
+    const sums=cells.filter(x=>/^(?:BSD\s*)?\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/i.test(x))
+    const ids=cells.filter(x=>/^\d{8,22}$/.test(x))
+    const paid=/^paid\s*[-–]\s*online$/i.test(statuses[0])
+    matches.push({status:statuses[0],paid,amount:paid&&sums.length===1?Number(sums[0].replace(/[^\d.]/g,'')):null,bill:ids.length===1?ids[0]:null})
+  }
+  return matches.length===1?matches[0]:{status:matches.length?'Multiple bills found. Review each in Charge Anywhere.':'No exact match on this page. Check dates, pagination and the OD reference.'}
+}
+function scan(){
+  const x=GM_getValue(scanKey,null)
+  if(x && x.until>Date.now() && /^OD-\d+$/.test(x.ref))return x
+  if(x)GM_deleteValue(scanKey)
+  return null
+}
 const key='pending-bill-v1'
 function current(){
   const x=GM_getValue(key,null)
@@ -28,7 +49,27 @@ function current(){
 }
 if(window.top!==window.self)return
 if(location.origin===shop){
-  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.0.1'
+  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.1.0'
+  if(document.documentElement){
+    const deliver=()=>{
+      const x=scan(),target=document.getElementById('od-status')
+      if(!target||!x?.result||target.dataset.ref!==x.ref||target.dataset.scan!==x.id)return
+      target.dataset.result=JSON.stringify(x.result)
+      target.dispatchEvent(new Event('od-reviewed'))
+      GM_deleteValue(scanKey)
+    }
+    window.addEventListener('focus',deliver)
+    document.addEventListener('visibilitychange',deliver)
+    setInterval(deliver,2000)
+    document.addEventListener('click',e=>{
+      const target=e.target.closest('#od-status')
+      if(!target||!e.isTrusted||!/^OD-\d+$/.test(target.dataset.ref))return
+      const id=crypto.randomUUID()
+      GM_setValue(scanKey,{ref:target.dataset.ref,id,until:Date.now()+600000})
+      target.dataset.scan=id
+      window.open(portal+billHistory,'_blank','noopener,noreferrer')
+    },true)
+  }
   document.addEventListener('click',e=>{
     const button=e.target.closest('#od-transfer')
     if(!button||!e.isTrusted||button.disabled)return
@@ -36,6 +77,7 @@ if(location.origin===shop){
     if(!name||!email||!description||!/^\d{1,8}\.\d{2}$/.test(amount)||Number(amount)<=0)return
     if(current()&&!confirm('Replace the pending Charge Anywhere request?'))return
     const id=crypto.randomUUID()
+    GM_deleteValue(scanKey)
     GM_setValue(key,{id,until:Date.now()+600000,data:{name,email,description,amount}})
     if(current()?.id!==id)return
     button.dataset.accepted='yes'
@@ -46,7 +88,8 @@ if(location.origin===shop){
 }
 if(location.origin!==portal || !location.pathname.toLowerCase().startsWith('/transactionmanager/'))return
 const pending=current()
-if(!pending)return
+const historyCheck=scan()
+if(!pending&&!historyCheck)return
 const pane=document.createElement('aside')
 pane.style.cssText='position:fixed;left:8px;bottom:12px;max-width:min(390px,92vw);z-index:2147483646;color:#172554;background:white;padding:12px;border-radius:10px;box-shadow:0 3px 16px #0004;font:15px/1.4 system-ui;border:2px solid #4f46e5'
 const label=document.createElement('div')
@@ -59,6 +102,23 @@ function action(title,fn){
   b.onclick=e=>{if(e.isTrusted)fn()}
   pane.append(b)
   return b
+}
+if(historyCheck){
+  const viewing=location.pathname.toLowerCase()===billHistory.toLowerCase()
+  label.textContent='Check '+historyCheck.ref+'. '+(viewing?'Show the matching row, then scan this page.':'Complete login first.')
+  if(viewing){
+    action('Scan visible bills',()=>{
+      if(scan()?.id!==historyCheck.id){pane.remove();return}
+      const rows=[...document.querySelectorAll('tr')].filter(row=>row.getClientRects().length&&!row.querySelector('table'))
+        .map(row=>[...row.cells].map(cell=>cell.innerText.trim()))
+      const result=detect(rows,historyCheck.ref)
+      GM_setValue(scanKey,{...historyCheck,result})
+      label.textContent=historyCheck.ref+' · '+result.status+'. Return to OrderDesk. No payment recorded.'
+    })
+  }else action('Resume history',()=>location.assign(portal+billHistory))
+  action('Close check',()=>{if(scan()?.id===historyCheck.id)GM_deleteValue(scanKey);pane.remove()})
+  setTimeout(()=>pane.remove(),Math.max(0,historyCheck.until-Date.now()))
+  return
 }
 function discard(){
   if(GM_getValue(key,null)?.id===pending.id)GM_deleteValue(key)
