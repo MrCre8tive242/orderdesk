@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OrderDesk payment transfer
 // @namespace    Cre8tiveMindsOrderDesk
-// @version      1.0.0
+// @version      1.0.1
 // @description  Move one reviewed request to Bill Presentment. Never logs in or submits.
 // @match        https://orderdesk-e5wc-git-pilot-2223cb-cre8tiveminds242-1208s-projects.vercel.app/*
 // @match        https://www.chargeanywhere.com/transactionmanager/*
@@ -28,6 +28,7 @@ function current(){
 }
 if(window.top!==window.self)return
 if(location.origin===shop){
+  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.0.1'
   document.addEventListener('click',e=>{
     const button=e.target.closest('#od-transfer')
     if(!button||!e.isTrusted||button.disabled)return

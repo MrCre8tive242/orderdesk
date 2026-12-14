@@ -194,7 +194,7 @@ export default function Billing({order,practice,draftsOnly=false}:{draftsOnly?:b
         <p>Use the same browser for OrderDesk and Charge Anywhere. Sign in if prompted, then review the filled bill before submitting.</p>
         <details><summary className="cursor-pointer py-2 text-indigo-700">Set up phone or desktop transfer</summary>
           <p>Install Violentmonkey in Firefox on Android or desktop, or Tampermonkey in desktop Chrome. Then install the OrderDesk helper in the same browser and reopen this page.</p>
-          <a className="block py-2 text-indigo-700 underline" href="/orderdesk.user.js" target="_blank" rel="noreferrer">Install OrderDesk helper</a>
+          <a className="block py-2 text-indigo-700 underline" href="/helper.html" target="_blank" rel="noreferrer">Install OrderDesk helper</a>
         </details>
         <button className={field} onClick={()=>draft('save')}>Save for another device</button>
         <details><summary className="cursor-pointer py-2">Manual options</summary>

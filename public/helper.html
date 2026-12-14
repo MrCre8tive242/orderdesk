@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>OrderDesk | Payment helper setup</title>
+<style>
+*{box-sizing:border-box}body{color:#192240;background:#f4f6fd;font:16px/1.5 system-ui;margin:0}main{padding:24px 16px 64px;margin:auto;max-width:560px}header{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:750}header b{background:#4938c9;border-radius:10px;padding:6px 10px;color:white;font-size:16px}h1{font-size:28px;line-height:1.2;letter-spacing:-.6px;margin-bottom:8px}p{margin:8px 0 16px}section{border:1px solid #dbe1ee;background:white;border-radius:18px;padding:18px;margin:16px 0}button,.primary{display:block;cursor:pointer;border:none;background:#4938c9;color:white;border-radius:11px;padding:13px;width:100%;text-align:center;font:inherit;font-weight:650;text-decoration:none}a{color:#4938c9}small{display:block;color:#485474;margin:10px 0}li{padding-left:4px;margin-bottom:12px}ol{padding-left:20px}li::marker{font-weight:bold;color:#4938c9}summary{cursor:pointer;padding:10px 0}textarea{width:100%;height:180px;font-size:16px}#state{color:#805619;font-weight:650}#feedback{font-weight:600;color:#225c52}#done{background:#e4f8f0;color:#12594c}#done a{background:#135e50}
+</style></head>
+<body><main><header><b>OD</b>OrderDesk</header>
+<h1>Payment helper setup</h1>
+<p>Use a regular Firefox tab on Android with Violentmonkey enabled.</p>
+<section id="done" hidden><strong>Helper active in this browser</strong><p>Open an order and choose Request payment. Review the amount and recipient before continuing to Charge Anywhere.</p><a class="primary" href="/orders">Open orders</a></section>
+<section id="setup">
+<div id="state">Checking for the helper…</div>
+<p>Skip the blank install screen. Copy the helper below and save it in Violentmonkey.</p>
+<button id="copy">Copy helper code</button>
+<div id="feedback" role="status"></div>
+<ol><li>Open the Firefox menu <b>⋮</b> and choose <b>Extensions → Violentmonkey</b>.</li>
+<li>Tap <b>+</b> to create a script. If the popup is empty, open the Violentmonkey dashboard and choose <b>New script</b>.</li>
+<li>Select all the starter text, paste the copied code in its place and tap <b>Save</b>.</li>
+<li>Return to this tab and <a href="helper.html">reload this page</a>. Look for <b>Helper active</b>.</li></ol>
+<small>If OrderDesk payment transfer already appears in the dashboard, replace its contents instead of installing a second copy.</small>
+<details id="source"><summary>Review or manually copy the code</summary><textarea id="script" readonly spellcheck="false" aria-label="Helper source">// ==UserScript==
+// @name         OrderDesk payment transfer
+// @namespace    Cre8tiveMindsOrderDesk
+// @version      1.0.1
+// @description  Move one reviewed request to Bill Presentment. Never logs in or submits.
+// @match        https://orderdesk-e5wc-git-pilot-2223cb-cre8tiveminds242-1208s-projects.vercel.app/*
+// @match        https://www.chargeanywhere.com/transactionmanager/*
+// @match        https://www.chargeanywhere.com/TransactionManager/*
+// @noframes
+// @run-at       document-end
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @downloadURL  none
+// @updateURL    none
+// ==/UserScript==
+(function(){
+'use strict'
+const shop='https://orderdesk-e5wc-git-pilot-2223cb-cre8tiveminds242-1208s-projects.vercel.app'
+const portal='https://www.chargeanywhere.com'
+const form='/transactionmanager/BillPresentmentLast.aspx'
+const key='pending-bill-v1'
+function current(){
+  const x=GM_getValue(key,null)
+  if(x &amp;&amp; x.until&gt;Date.now())return x
+  if(x)GM_deleteValue(key)
+  return null
+}
+if(window.top!==window.self)return
+if(location.origin===shop){
+  if(document.documentElement)document.documentElement.dataset.orderdeskTransfer='1.0.1'
+  document.addEventListener('click',e=&gt;{
+    const button=e.target.closest('#od-transfer')
+    if(!button||!e.isTrusted||button.disabled)return
+    const {name,email,description,amount}=JSON.parse(button.dataset.bill)
+    if(!name||!email||!description||!/^\d{1,8}\.\d{2}$/.test(amount)||Number(amount)&lt;=0)return
+    if(current()&amp;&amp;!confirm('Replace the pending Charge Anywhere request?'))return
+    const id=crypto.randomUUID()
+    GM_setValue(key,{id,until:Date.now()+600000,data:{name,email,description,amount}})
+    if(current()?.id!==id)return
+    button.dataset.accepted='yes'
+    setTimeout(()=&gt;{if(current()?.id===id)GM_deleteValue(key)},600050)
+    window.open(portal+form,'_blank','noopener,noreferrer')
+  },true)
+  return
+}
+if(location.origin!==portal || !location.pathname.toLowerCase().startsWith('/transactionmanager/'))return
+const pending=current()
+if(!pending)return
+const pane=document.createElement('aside')
+pane.style.cssText='position:fixed;left:8px;bottom:12px;max-width:min(390px,92vw);z-index:2147483646;color:#172554;background:white;padding:12px;border-radius:10px;box-shadow:0 3px 16px #0004;font:15px/1.4 system-ui;border:2px solid #4f46e5'
+const label=document.createElement('div')
+pane.append(label)
+document.body.append(pane)
+function action(title,fn){
+  const b=document.createElement('button')
+  b.type='button';b.textContent=title
+  b.style.cssText='margin:6px;padding:10px;color:white;background:#4338ca;border:0;border-radius:6px;font:14px system-ui'
+  b.onclick=e=&gt;{if(e.isTrusted)fn()}
+  pane.append(b)
+  return b
+}
+function discard(){
+  if(GM_getValue(key,null)?.id===pending.id)GM_deleteValue(key)
+  pane.remove()
+}
+setTimeout(discard,Math.max(0,pending.until-Date.now()))
+if(location.pathname.toLowerCase()!==form.toLowerCase()){
+  label.textContent='OrderDesk request waiting. Finish sign-in or verification first.'
+  action('Resume bill',()=&gt;{if(current()?.id===pending.id)location.assign(portal+form)})
+  action('Cancel transfer',discard)
+  return
+}
+function fillBill(data){
+  if(location.origin!=='https://www.chargeanywhere.com'||location.pathname.toLowerCase()!=='/transactionmanager/billpresentmentlast.aspx')
+    return 'Open Send Invoice to Customer first. Complete login or verification yourself.'
+  const controls=[...document.querySelectorAll('input,textarea')].filter(el=&gt;
+    ['text','email','number','textarea','tel'].includes(el.type)&amp;&amp;!el.disabled&amp;&amp;!el.readOnly&amp;&amp;el.getClientRects().length)
+  function matches(el,pattern){
+    const labels=[...el.labels||[]].map(l=&gt;l.textContent)
+    const field=el.closest('td')?.previousElementSibling
+    return [...labels,field?.textContent,el.placeholder,el.getAttribute('aria-label'),el.id?.split('_').pop(),el.name?.split('$').pop()]
+      .some(v=&gt;v&amp;&amp;pattern.test(v.toLowerCase().replace(/[^a-z]/g,'')))
+  }
+  const keys=['name','email','description','amount']
+  const groups=[/^(customername|tbcustomername|tbname|tbcustname)$/, /^(customeremail(address)?|tbcustomeremail|tbemail|tbcustemail)$/, /^(description|tbdescription|tbdesc)$/, /^(amounttopay|tbamount)$/]
+    .map(pattern=&gt;controls.filter(el=&gt;matches(el,pattern)))
+  const fields=groups.map(g=&gt;g[0])
+  if(groups.some(g=&gt;g.length!==1)||new Set(fields).size!==4) return 'Check the bill page. No fields changed because one or more labels could not be identified.'
+  if(fields.some((el,i)=&gt;el.value.trim() &amp;&amp; el.value!==data[keys[i]] &amp;&amp; !(i===3 &amp;&amp; /^0(\.00)?$/.test(el.value))))
+    return 'Existing bill details found. Review or clear the form first.'
+  if(fields.some((el,i)=&gt;el.maxLength&gt;=0 &amp;&amp; el.maxLength&lt;data[keys[i]].length)) return 'One field is too long. Shorten it in OrderDesk.'
+  fields.forEach((el,i)=&gt;{el.value=data[keys[i]];el.dispatchEvent(new Event('input',{bubbles:true}))})
+  return fields.every((el,i)=&gt;el.value===data[keys[i]])?'Filled. Review all fields and press Submit yourself.':'Check all fields manually. A value changed.'
+}
+label.textContent='OrderDesk • BSD '+pending.data.amount+' • '+pending.data.name+'. Confirm the merchant account before filling.'
+action('Fill bill',()=&gt;{
+  if(current()?.id!==pending.id){pane.remove();return}
+  const result=fillBill(pending.data)
+  label.textContent=result
+  if(result.startsWith('Filled.')){
+    GM_deleteValue(key)
+    pane.querySelectorAll('button').forEach(b=&gt;b.remove())
+    action('Close',()=&gt;pane.remove())
+  }
+})
+action('Cancel transfer',discard)
+})()
+</textarea></details>
+</section>
+<small>Version 1.0.1 · This helper transfers a name, email, description and amount. It does not enter passwords or submit bills. The request expires after ten minutes.</small>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+function check(){
+ const active=document.documentElement.dataset.orderdeskTransfer==='1.0.1'
+ el('done').hidden=!active
+ el('setup').hidden=active
+ el('state').textContent='Helper not detected yet'
+}
+new MutationObserver(check).observe(document.documentElement,{attributes:true,attributeFilter:['data-orderdesk-transfer']})
+check()
+el('copy').onclick=async()=>{
+ const t=el('script')
+ try{await navigator.clipboard.writeText(t.value);el('feedback').textContent='Copied. Open Violentmonkey now.'}
+ catch{el('source').open=true;t.focus();t.select();el('feedback').textContent='Press and hold the selected code and choose Copy.'}
+}
+</script></body></html>
