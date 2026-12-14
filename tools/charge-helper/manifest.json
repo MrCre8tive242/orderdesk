@@ -1,0 +1,7 @@
+{
+  "manifest_version":3,
+  "name":"OrderDesk bill helper",
+  "version":"0.1.0",
+  "permissions":["activeTab","scripting"],
+  "action":{"default_popup":"popup.html"}
+}

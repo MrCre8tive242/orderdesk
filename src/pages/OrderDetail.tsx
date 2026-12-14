@@ -8,6 +8,7 @@ import { formatDate } from '../lib/dates'
 import { STATUSES, statusLabel, type OrderDraft, type OrderStatus } from '../lib/types'
 import OrderForm, { OrderFormInitial } from '../components/OrderForm'
 import PasteOrderDialog from '../components/PasteOrderDialog'
+import Billing from '../components/Billing'
 import PaymentList from '../components/PaymentList'
 import AddPaymentDialog from '../components/AddPaymentDialog'
 import AttachmentGrid from '../components/AttachmentGrid'
@@ -108,8 +109,9 @@ export default function OrderDetail() {
         {o.details && <p className="whitespace-pre-wrap">{o.details}</p>}
       </div>
 
+      {import.meta.env.VITE_BILLING_PREVIEW === 'true' && <Billing key={o.id} order={o} />}
       <div className={card}>
-        <h2 className="font-semibold">Payments</h2>
+        <h2 className="font-semibold">OrderDesk payments (local only)</h2>
         <p className="text-sm">
           Price {formatMoney(o.price)} · Paid {formatMoney(o.paid)} ·{' '}
           <span className={o.balance > 0 ? 'text-red-600 font-medium' : ''}>Balance {formatMoney(o.balance)}</span>
@@ -118,7 +120,7 @@ export default function OrderDetail() {
         <PaymentList orderId={o.id} />
         {o.balance > 0 && (
           <div className="flex flex-wrap gap-2">
-            <button onClick={markPaid} className="min-h-[44px] px-4 rounded-lg bg-green-600 text-white font-medium">Mark paid</button>
+            <button onClick={markPaid} className="min-h-[44px] px-4 rounded-lg bg-green-600 text-white font-medium">Record cash locally</button>
             {wa && (
               <a href={`${wa}?text=${encodeURIComponent(reminder)}`} target="_blank" rel="noreferrer"
                 className="min-h-[44px] px-4 inline-flex items-center rounded-lg bg-slate-100 font-medium">Remind on WhatsApp</a>
