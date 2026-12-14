@@ -10,6 +10,7 @@ type Preview = {
 const field='w-full p-2 rounded-lg border bg-white min-h-[44px]'
 export default function Billing({order}:{order:OrderSummary}) {
   const qc=useQueryClient()
+  const [link,setLink]=useState(false)
   const [name,setName]=useState(order.customer_name??'')
   const [choices,setChoices]=useState<{number:string;name:string;date:string;balance:number}[]>([])
   const [email,setEmail]=useState('')
@@ -25,11 +26,42 @@ export default function Billing({order}:{order:OrderSummary}) {
   function handoff(){
     reset()
     const n=amount==='full'?Number(order.balance):Number(amount)
+    if(order.status==='cancelled'){say('Order cancelled.');return}
     if(!number.trim() || !(amount==='full'||/^\d{1,8}(\.\d{1,2})?$/.test(amount)) || !(n>0 && n<=order.balance)){
       say('Check invoice number and requested amount.'); return
     }
     if(!name.trim() || !reason.trim() || !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(email.trim())){say('Check recipient, email and description.');return}
     prepare(JSON.stringify({name:name.trim(),email:email.trim(),description:reason.trim()+' ('+number.trim()+')',amount:n.toFixed(2)},null,2))
+  }
+  async function copy(text:string,label:string){
+    try{await navigator.clipboard.writeText(text);say(label+' copied.')}
+    catch{say('Select and copy the value manually.')}
+  }
+  async function draft(action:'save'|'load'|'clear'){
+    if(busy || (action==='clear' && !confirm('Remove the shared draft from this order?'))) return
+    setBusy(true);say('')
+    try{
+      const db=supabase.from('bill_drafts')
+      if(action==='save'){
+        if(!request)return
+        const {error}=await db.insert({order_id:order.id,customer:name.trim(),recipient:email.trim(),description:reason.trim(),invoice_number:number.trim(),amount:JSON.parse(request).amount})
+        if(error?.code==='23505'){say('A draft exists. Open it before replacing it.');return}
+        if(error)throw error
+        say('Draft saved. Open this order on your other device. No link sent.')
+      }else if(action==='load'){
+        const {error,data}=await db.select('*').eq('order_id',order.id).maybeSingle()
+        if(error)throw error
+        if(!data){say('No shared draft for this order.');return}
+        reset();setChoices([]);setName(data.customer);setEmail(data.recipient);setReason(data.description)
+        num(data.invoice_number);setAmount(Number(data.amount).toFixed(2))
+        say('Draft loaded. Check the current balance and portal history before sending.')
+      }else{
+        const {error}=await db.delete().eq('order_id',order.id)
+        if(error)throw error
+        reset();say('Shared draft cleared. No change to Charge Anywhere.')
+      }
+    }catch{say('Draft unavailable. Check your connection and billing setup.')}
+    finally{setBusy(false)}
   }
   async function run(action:'search'|'preview'|'record'){
     if(busy) return
@@ -48,20 +80,36 @@ export default function Billing({order}:{order:OrderSummary}) {
   }
   return <details className="p-4 bg-white rounded-xl shadow">
     <summary className="font-semibold cursor-pointer">Zoho Invoice &amp; Charge Anywhere</summary>
-    <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3">
+    <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3 break-words">
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+        {[false,true].map(v=><button key={String(v)} aria-pressed={v===link} className={'min-h-[48px] rounded-lg text-sm font-semibold '+(link===v?'bg-indigo-600 text-white':'text-slate-700')} onClick={()=>{reset();setLink(v);setMode('');setAmount('');setChoices([])}}>{v?'Request payment':'Record payment'}</button>)}
+      </div>
+      <p className="text-sm text-slate-600">Order #{order.order_no} · BSD {Number(order.balance).toFixed(2)} outstanding</p>
+      {link && <div className="flex gap-2"><button className={field} onClick={()=>draft('load')}>Open saved draft</button><button className={field} onClick={()=>draft('clear')}>Clear saved draft</button></div>}
       <label className="block">Customer name<input className={field} value={name} onChange={e=>{reset();setName(e.target.value);setChoices([]);num('');setEmail('')}}/></label>
       <button className={field} onClick={()=>run('search')}>Find Zoho invoices</button>
       {choices.map(c=><button key={c.number} className={field} onClick={()=>{reset();num(c.number);setName(c.name);setEmail('');setChoices([])}}>{c.name} · {c.number} · {c.date} · {c.balance}</button>)}
       <label className="block">Zoho invoice number<input className={field} value={number} onChange={e=>{reset();num(e.target.value)}}/></label>
       <label className="block">Amount<input className={field} inputMode="decimal" value={amount} onChange={e=>{reset();setAmount(e.target.value)}}/></label>
       <button className={field} onClick={()=>{reset();setAmount('full')}}>Use full balance</button>
+      {link ? <>
       <label className="block">Link recipient email (customer or your inbox)<input className={field} type="email" value={email} onChange={e=>{reset();setEmail(e.target.value)}}/></label>
       <label className="block">Link description<input className={field} value={reason} onChange={e=>{reset();setReason(e.target.value)}}/></label>
       <button className={field} onClick={handoff}>Prepare Charge Anywhere details</button>
-      {request && <div className="text-sm space-y-2"><p>Copy these details and paste into the desktop Chrome helper. Check the customer's email, currency and amount in the portal. No link sent or payment recorded.</p>
-        <pre className="whitespace-pre-wrap">{request}</pre>
-        <button className={field} onClick={async()=>{try{await navigator.clipboard.writeText(request);say('Details copied.')}catch{say('Select and copy the details above.')}}}>Copy details</button>
-        <a className="block text-indigo-700 underline" target="_blank" rel="noreferrer" href="https://www.chargeanywhere.com/transactionmanager/BillPresentmentLast.aspx">Open Charge Anywhere</a></div>}
+      {request && <div className="space-y-3 text-sm">
+        <p>Review before sending. This draft does not change the balance.</p>
+        <div className="divide-y rounded-lg border px-3">
+          {Object.entries(JSON.parse(request) as Record<string,string>).map(([k,v])=>
+            <button key={k} onClick={()=>copy(v,k)} className="flex min-h-[48px] w-full items-center justify-between gap-2 py-2 text-left">
+              <span className="min-w-0 break-words select-text"><span className="block capitalize text-slate-500">{k}</span>{v}</span><span className="text-indigo-700">Copy</span>
+            </button>)}
+        </div>
+        <button className={field} onClick={()=>draft('save')}>Save for another device</button>
+        <button className={field} onClick={()=>copy(request,'Desktop form')}>Copy for desktop Chrome helper</button>
+        <a className="block rounded-lg bg-indigo-600 p-3 text-center text-white" target="_blank" rel="noreferrer" href="https://www.chargeanywhere.com/transactionmanager/BillPresentmentLast.aspx">Open Charge Anywhere</a>
+        <p>On your phone, copy each field into the portal. Check for an existing bill before you submit.</p>
+      </div>}
+      </> : <>
       <label className="block">Funds already received via<select className={field} value={mode} onChange={e=>{reset();setMode(e.target.value)}}>
         <option value="">Select method</option><option value="cash">Cash</option><option value="wire">Bank transfer</option>
         <option value="charge_anywhere">Charge Anywhere card</option><option value="check">Cheque</option><option value="other">Other</option>
@@ -73,7 +121,8 @@ export default function Billing({order}:{order:OrderSummary}) {
         <p>Updated invoice to {p.email}, CC {p.copy}</p>
         <button className="rounded-lg p-3 bg-indigo-600 text-white" onClick={()=>run('record')}>Confirm receipt and email invoice</button>
       </div>}
+      </>}
     </fieldset>
-    <p role="status" className="break-words text-sm">{busy?'Checking Zoho…':msg}</p>
+    <p role="status" className="break-words text-sm">{busy?'Working…':msg}</p>
   </details>
 }
